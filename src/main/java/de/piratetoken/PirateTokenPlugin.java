@@ -107,7 +107,18 @@ public final class PirateTokenPlugin extends JavaPlugin implements Listener {
                 ConfigurationSection s = players.getConfigurationSection(key);
                 if (s == null) continue;
                 PlayerStats ps = new PlayerStats();
+                ps.uuid = id;
                 ps.name = s.getString("name", "?");
+                ps.day = s.getString("day", "");
+                ps.todayCount = s.getLong("today", 0);
+                for (String line : s.getStringList("recent")) {
+                    try {
+                        String[] p = line.split(";");
+                        ps.recent.add(new PlayerStats.Found(Long.parseLong(p[0]), p[1], p[2],
+                                Integer.parseInt(p[3]), Long.parseLong(p[4])));
+                    } catch (RuntimeException ignored) {
+                    }
+                }
                 ps.luck = s.getDouble("luck", 0.0);
                 ps.total = s.getLong("total", 0);
                 ps.sinceReward = s.getLong("since-reward", 0);
@@ -129,6 +140,13 @@ public final class PirateTokenPlugin extends JavaPlugin implements Listener {
             y.set(base + "luck", ps.luck);
             y.set(base + "total", ps.total);
             y.set(base + "since-reward", ps.sinceReward);
+            y.set(base + "day", ps.day);
+            y.set(base + "today", ps.todayCount);
+            List<String> recent = new ArrayList<>();
+            for (PlayerStats.Found f : ps.recent) {
+                recent.add(f.nr() + ";" + f.tier() + ";" + f.material() + ";" + f.enchants() + ";" + f.time());
+            }
+            y.set(base + "recent", recent);
             for (Tier t : Tier.values()) y.set(base + "tiers." + t.name(), ps.tiers[t.ordinal()]);
             for (Map.Entry<String, Long> o : ps.ores.entrySet()) y.set(base + "ores." + o.getKey(), o.getValue());
         }
@@ -144,15 +162,29 @@ public final class PirateTokenPlugin extends JavaPlugin implements Listener {
     public PlayerStats getStats(Player p) {
         PlayerStats ps = stats.computeIfAbsent(p.getUniqueId(), id -> new PlayerStats());
         ps.name = p.getName();
+        ps.uuid = p.getUniqueId();
         return ps;
     }
 
-    public List<PlayerStats> getTopPlayers(int limit) {
+    public List<PlayerStats> getRanking() {
         return stats.values().stream()
                 .filter(s -> s.total > 0)
                 .sorted((a, b) -> Long.compare(b.total, a.total))
-                .limit(limit)
                 .toList();
+    }
+
+    public double[] tierOdds(double luck) {
+        double bonus = Math.min(0.35, luck * qualityBonusPerLuck);
+        double[] thresholds = {0.40, 0.65, 0.85, 1.10};
+        double[] odds = new double[Tier.values().length];
+        double prev = 0;
+        for (int i = 0; i < thresholds.length; i++) {
+            double cum = Math.max(0, Math.min(1, thresholds[i] - bonus));
+            odds[i] = cum - prev;
+            prev = cum;
+        }
+        odds[Tier.NETHERITE.ordinal()] = 1 - prev;
+        return odds;
     }
 
     public double chanceFor(double luck) {
@@ -224,6 +256,10 @@ public final class PirateTokenPlugin extends JavaPlugin implements Listener {
                     .append(Component.text("Du hast gefunden: ", NamedTextColor.YELLOW))
                     .append(reward.item().displayName()));
             s.tiers[reward.tier().ordinal()]++;
+            int enchCount = reward.item().getType() == Material.ENCHANTED_BOOK
+                    ? 1 : reward.item().getEnchantments().size();
+            s.addFound(new PlayerStats.Found(s.totalRewards(), reward.tier().name(),
+                    reward.item().getType().name(), enchCount, System.currentTimeMillis() / 1000));
             s.sinceReward = 0;
             s.luck = s.luck * luckAfterReward;
         } else if (showActionbar) {
@@ -234,12 +270,10 @@ public final class PirateTokenPlugin extends JavaPlugin implements Listener {
 
     @EventHandler
     public void onClick(InventoryClickEvent e) {
-        if (e.getInventory().getHolder() instanceof StatsGui.Holder) {
+        if (e.getInventory().getHolder() instanceof StatsGui.Holder holder) {
             e.setCancelled(true);
-            if (e.getClickedInventory() == e.getInventory() && e.getRawSlot() == StatsGui.CLOSE_SLOT) {
-                Player p = (Player) e.getWhoClicked();
-                p.playSound(p.getLocation(), Sound.UI_BUTTON_CLICK, 0.8f, 1f);
-                p.closeInventory();
+            if (e.getClickedInventory() == e.getInventory() && e.getWhoClicked() instanceof Player p) {
+                StatsGui.handleClick(this, p, holder, e.getRawSlot());
             }
         }
     }
@@ -357,7 +391,7 @@ public final class PirateTokenPlugin extends JavaPlugin implements Listener {
             return true;
         }
 
-        StatsGui.open(this, player);
+        StatsGui.open(this, player, StatsGui.Page.MAIN, true);
         return true;
     }
 }

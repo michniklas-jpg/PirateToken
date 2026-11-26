@@ -1,5 +1,5 @@
 name: PirateToken
-version: 1.1.0
+version: 1.2.0
 main: de.piratetoken.PirateTokenPlugin
 api-version: '1.21'
 description: Erze abbauen = Chance auf Enchantments und Ruestung. Je mehr du abbaust, desto mehr Glueck.
