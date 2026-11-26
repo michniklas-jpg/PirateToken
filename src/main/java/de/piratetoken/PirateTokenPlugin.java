@@ -5,13 +5,13 @@ import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Material;
-import org.bukkit.NamespacedKey;
 import org.bukkit.Particle;
 import org.bukkit.Registry;
 import org.bukkit.Sound;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
 import org.bukkit.configuration.ConfigurationSection;
+import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.enchantments.Enchantment;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
@@ -19,11 +19,14 @@ import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
+import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.EnchantmentStorageMeta;
-import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.java.JavaPlugin;
 
+import java.io.File;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -33,13 +36,17 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Random;
 import java.util.Set;
+import java.util.UUID;
 
 public final class PirateTokenPlugin extends JavaPlugin implements Listener {
 
-    private NamespacedKey luckKey;
+    private record Reward(ItemStack item, Tier tier) {}
+
     private final Random random = new Random();
     private final Set<Location> placedOres = new HashSet<>();
     private final Map<Material, Double> oreValues = new HashMap<>();
+    private final Map<UUID, PlayerStats> stats = new HashMap<>();
+    private File dataFile;
 
     private double baseChance;
     private double chancePerLuck;
@@ -49,13 +56,23 @@ public final class PirateTokenPlugin extends JavaPlugin implements Listener {
     private boolean ignorePlaced;
     private boolean showActionbar;
 
+    // ---------- Start / Stop ----------
+
     @Override
     public void onEnable() {
         saveDefaultConfig();
-        luckKey = new NamespacedKey(this, "luck");
         loadSettings();
+        getDataFolder().mkdirs();
+        dataFile = new File(getDataFolder(), "data.yml");
+        loadData();
         getServer().getPluginManager().registerEvents(this, this);
+        getServer().getScheduler().runTaskTimer(this, this::saveData, 6000L, 6000L);
         getLogger().info("PirateToken aktiviert!");
+    }
+
+    @Override
+    public void onDisable() {
+        saveData();
     }
 
     private void loadSettings() {
@@ -78,22 +95,95 @@ public final class PirateTokenPlugin extends JavaPlugin implements Listener {
         }
     }
 
+    // ---------- Daten speichern / laden ----------
+
+    private void loadData() {
+        YamlConfiguration y = YamlConfiguration.loadConfiguration(dataFile);
+        ConfigurationSection players = y.getConfigurationSection("players");
+        if (players == null) return;
+        for (String key : players.getKeys(false)) {
+            try {
+                UUID id = UUID.fromString(key);
+                ConfigurationSection s = players.getConfigurationSection(key);
+                if (s == null) continue;
+                PlayerStats ps = new PlayerStats();
+                ps.name = s.getString("name", "?");
+                ps.luck = s.getDouble("luck", 0.0);
+                ps.total = s.getLong("total", 0);
+                ps.sinceReward = s.getLong("since-reward", 0);
+                for (Tier t : Tier.values()) ps.tiers[t.ordinal()] = s.getLong("tiers." + t.name(), 0);
+                ConfigurationSection o = s.getConfigurationSection("ores");
+                if (o != null) for (String k : o.getKeys(false)) ps.ores.put(k, o.getLong(k));
+                stats.put(id, ps);
+            } catch (IllegalArgumentException ignored) {
+            }
+        }
+    }
+
+    private void saveData() {
+        YamlConfiguration y = new YamlConfiguration();
+        for (Map.Entry<UUID, PlayerStats> e : stats.entrySet()) {
+            String base = "players." + e.getKey() + ".";
+            PlayerStats ps = e.getValue();
+            y.set(base + "name", ps.name);
+            y.set(base + "luck", ps.luck);
+            y.set(base + "total", ps.total);
+            y.set(base + "since-reward", ps.sinceReward);
+            for (Tier t : Tier.values()) y.set(base + "tiers." + t.name(), ps.tiers[t.ordinal()]);
+            for (Map.Entry<String, Long> o : ps.ores.entrySet()) y.set(base + "ores." + o.getKey(), o.getValue());
+        }
+        try {
+            y.save(dataFile);
+        } catch (IOException ex) {
+            getLogger().warning("Konnte data.yml nicht speichern: " + ex.getMessage());
+        }
+    }
+
+    // ---------- Oeffentliche Helfer (fuer das GUI) ----------
+
+    public PlayerStats getStats(Player p) {
+        PlayerStats ps = stats.computeIfAbsent(p.getUniqueId(), id -> new PlayerStats());
+        ps.name = p.getName();
+        return ps;
+    }
+
+    public List<PlayerStats> getTopPlayers(int limit) {
+        return stats.values().stream()
+                .filter(s -> s.total > 0)
+                .sorted((a, b) -> Long.compare(b.total, a.total))
+                .limit(limit)
+                .toList();
+    }
+
+    public double chanceFor(double luck) {
+        return Math.min(maxChance, baseChance + luck * chancePerLuck);
+    }
+
+    public double oreLuck(String category) {
+        for (Map.Entry<Material, Double> e : oreValues.entrySet()) {
+            if (category(e.getKey()).equals(category)) return e.getValue();
+        }
+        return 1.0;
+    }
+
+    public double getMaxChance() { return maxChance; }
+    public double getBaseChance() { return baseChance; }
+    public double getChancePerLuck() { return chancePerLuck; }
+    public double getLuckAfterReward() { return luckAfterReward; }
+
+    public static String f1(double v) {
+        return String.format(Locale.GERMANY, "%.1f", v);
+    }
+
+    public static String category(Material m) {
+        String n = m.name();
+        if (n.startsWith("DEEPSLATE_")) n = n.substring("DEEPSLATE_".length());
+        if (n.endsWith("_ORE")) n = n.substring(0, n.length() - "_ORE".length());
+        return n;
+    }
+
     private boolean isOre(Material m) {
         return oreValues.containsKey(m) || m.name().endsWith("_ORE") || m == Material.ANCIENT_DEBRIS;
-    }
-
-    // ---------- Glueck speichern (bleibt auch nach Neustart) ----------
-
-    private double getLuck(Player p) {
-        return p.getPersistentDataContainer().getOrDefault(luckKey, PersistentDataType.DOUBLE, 0.0);
-    }
-
-    private void setLuck(Player p, double value) {
-        p.getPersistentDataContainer().set(luckKey, PersistentDataType.DOUBLE, value);
-    }
-
-    private double chanceFor(double luck) {
-        return Math.min(maxChance, baseChance + luck * chancePerLuck);
     }
 
     // ---------- Events ----------
@@ -116,52 +206,71 @@ public final class PirateTokenPlugin extends JavaPlugin implements Listener {
 
         if (ignorePlaced && placedOres.remove(e.getBlock().getLocation())) return;
 
-        double luckBefore = getLuck(player);
-        double luck = luckBefore + oreValues.getOrDefault(type, 1.0);
-        double chance = chanceFor(luck);
+        PlayerStats s = getStats(player);
+        s.luck += oreValues.getOrDefault(type, 1.0);
+        s.total++;
+        s.sinceReward++;
+        s.ores.merge(category(type), 1L, Long::sum);
+
+        double chance = chanceFor(s.luck);
 
         if (random.nextDouble() * 100.0 < chance) {
-            ItemStack reward = createReward(luck);
+            Reward reward = createReward(s.luck);
             Location loc = e.getBlock().getLocation().add(0.5, 0.5, 0.5);
-            e.getBlock().getWorld().dropItemNaturally(loc, reward);
+            e.getBlock().getWorld().dropItemNaturally(loc, reward.item());
             e.getBlock().getWorld().spawnParticle(Particle.TOTEM_OF_UNDYING, loc, 40, 0.4, 0.4, 0.4, 0.3);
             player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1f, 1f);
             player.sendMessage(Component.text("☠ Piraten-Schatz! ", NamedTextColor.GOLD)
                     .append(Component.text("Du hast gefunden: ", NamedTextColor.YELLOW))
-                    .append(reward.displayName()));
-            setLuck(player, luck * luckAfterReward);
-        } else {
-            setLuck(player, luck);
-            if (showActionbar) {
-                player.sendActionBar(Component.text(String.format(Locale.US,
-                        "⛏ Glück: %.1f  |  Schatz-Chance: %.1f%%", luck, chance), NamedTextColor.GOLD));
+                    .append(reward.item().displayName()));
+            s.tiers[reward.tier().ordinal()]++;
+            s.sinceReward = 0;
+            s.luck = s.luck * luckAfterReward;
+        } else if (showActionbar) {
+            player.sendActionBar(Component.text("⛏ Glück: " + f1(s.luck)
+                    + "  |  Schatz-Chance: " + f1(chance) + "%", NamedTextColor.GOLD));
+        }
+    }
+
+    @EventHandler
+    public void onClick(InventoryClickEvent e) {
+        if (e.getInventory().getHolder() instanceof StatsGui.Holder) {
+            e.setCancelled(true);
+            if (e.getClickedInventory() == e.getInventory() && e.getRawSlot() == StatsGui.CLOSE_SLOT) {
+                Player p = (Player) e.getWhoClicked();
+                p.playSound(p.getLocation(), Sound.UI_BUTTON_CLICK, 0.8f, 1f);
+                p.closeInventory();
             }
         }
     }
 
+    @EventHandler
+    public void onDrag(InventoryDragEvent e) {
+        if (e.getInventory().getHolder() instanceof StatsGui.Holder) e.setCancelled(true);
+    }
+
     // ---------- Belohnungen ----------
 
-    private ItemStack createReward(double luck) {
-        // Je mehr Glueck, desto hoeher die Qualitaet (0.0 bis max. ~1.35)
+    private Reward createReward(double luck) {
         double quality = random.nextDouble() + Math.min(0.35, luck * qualityBonusPerLuck);
 
         if (quality < 0.40) {
-            return enchantedBook(quality);
+            return new Reward(enchantedBook(quality), Tier.BOOK);
         } else if (quality < 0.65) {
-            return enchantedArmor(random.nextBoolean() ? "CHAINMAIL" : "IRON", 1 + random.nextInt(2));
+            return new Reward(enchantedArmor(random.nextBoolean() ? "CHAINMAIL" : "IRON", 1 + random.nextInt(2)), Tier.LIGHT);
         } else if (quality < 0.85) {
-            return enchantedArmor("IRON", 2 + random.nextInt(2));
+            return new Reward(enchantedArmor("IRON", 2 + random.nextInt(2)), Tier.IRON);
         } else if (quality < 1.10) {
-            return enchantedArmor("DIAMOND", 2 + random.nextInt(3));
+            return new Reward(enchantedArmor("DIAMOND", 2 + random.nextInt(3)), Tier.DIAMOND);
         } else {
-            return enchantedArmor("NETHERITE", 3 + random.nextInt(3));
+            return new Reward(enchantedArmor("NETHERITE", 3 + random.nextInt(3)), Tier.NETHERITE);
         }
     }
 
     private List<Enchantment> allEnchantments() {
         List<Enchantment> list = new ArrayList<>();
         for (Enchantment ench : Registry.ENCHANTMENT) {
-            if (!ench.isCursed()) list.add(ench);
+            if (!ench.getKey().getKey().contains("curse")) list.add(ench);
         }
         return list;
     }
@@ -205,7 +314,7 @@ public final class PirateTokenPlugin extends JavaPlugin implements Listener {
         return item;
     }
 
-    // ---------- Befehl ----------
+    // ---------- Befehle ----------
 
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
@@ -229,7 +338,9 @@ public final class PirateTokenPlugin extends JavaPlugin implements Listener {
                 sender.sendMessage(Component.text("Spieler nicht online.", NamedTextColor.RED));
                 return true;
             }
-            setLuck(target, 0.0);
+            PlayerStats ps = getStats(target);
+            ps.luck = 0.0;
+            ps.sinceReward = 0;
             sender.sendMessage(Component.text("Glück von " + target.getName() + " zurückgesetzt.", NamedTextColor.GREEN));
             return true;
         }
@@ -238,10 +349,15 @@ public final class PirateTokenPlugin extends JavaPlugin implements Listener {
             sender.sendMessage("Nur Spieler können das nutzen.");
             return true;
         }
-        double luck = getLuck(player);
-        player.sendMessage(Component.text(String.format(Locale.US,
-                "☠ Dein Glück: %.1f  |  Schatz-Chance beim nächsten Erz: %.1f%%",
-                luck, chanceFor(luck)), NamedTextColor.GOLD));
+
+        if (args.length >= 1 && args[0].equalsIgnoreCase("info")) {
+            PlayerStats s = getStats(player);
+            player.sendMessage(Component.text("☠ Dein Glück: " + f1(s.luck)
+                    + "  |  Schatz-Chance beim nächsten Erz: " + f1(chanceFor(s.luck)) + "%", NamedTextColor.GOLD));
+            return true;
+        }
+
+        StatsGui.open(this, player);
         return true;
     }
 }
