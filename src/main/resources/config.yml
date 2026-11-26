@@ -1,0 +1,46 @@
+# ===== PirateToken Einstellungen =====
+
+# Grundchance (in Prozent) pro abgebautem Erz, wenn du 0 Glueck hast
+base-chance: 1.0
+
+# Wie viel Prozent Chance pro Glueckspunkt dazukommen
+chance-per-luck: 0.4
+
+# Maximale Chance (in Prozent)
+max-chance: 35.0
+
+# Nach einem Gewinn wird dein Glueck mit diesem Wert multipliziert
+# 0.0 = komplett zurueck auf 0, 0.5 = Haelfte bleibt, 1.0 = nie Reset
+luck-after-reward-multiplier: 0.0
+
+# Wie stark Glueck die QUALITAET der Belohnung verbessert
+# (bessere Ruestung / hoehere Enchantment-Level)
+quality-bonus-per-luck: 0.01
+
+# Gebautes/platziertes Erz zaehlt nicht (gegen Farmen)
+ignore-player-placed-ores: true
+
+# Anzeige ueber der Hotbar bei jedem Erz
+show-actionbar: true
+
+# Glueckspunkte pro Erz. Nicht aufgefuehrte *_ORE zaehlen 1.0
+ore-luck:
+  COAL_ORE: 1.0
+  DEEPSLATE_COAL_ORE: 1.0
+  COPPER_ORE: 1.0
+  DEEPSLATE_COPPER_ORE: 1.0
+  IRON_ORE: 1.5
+  DEEPSLATE_IRON_ORE: 1.5
+  GOLD_ORE: 2.0
+  DEEPSLATE_GOLD_ORE: 2.0
+  NETHER_GOLD_ORE: 1.5
+  NETHER_QUARTZ_ORE: 1.0
+  REDSTONE_ORE: 1.5
+  DEEPSLATE_REDSTONE_ORE: 1.5
+  LAPIS_ORE: 1.5
+  DEEPSLATE_LAPIS_ORE: 1.5
+  DIAMOND_ORE: 3.0
+  DEEPSLATE_DIAMOND_ORE: 3.0
+  EMERALD_ORE: 3.0
+  DEEPSLATE_EMERALD_ORE: 3.0
+  ANCIENT_DEBRIS: 5.0

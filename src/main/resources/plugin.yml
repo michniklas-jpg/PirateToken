@@ -1,0 +1,14 @@
+name: PirateToken
+version: 1.0.0
+main: de.piratetoken.PirateTokenPlugin
+api-version: '1.21'
+description: Erze abbauen = Chance auf Enchantments und Ruestung. Je mehr du abbaust, desto mehr Glueck.
+commands:
+  luck:
+    description: Zeigt dein aktuelles Piraten-Glueck
+    usage: /luck [reload|reset <spieler>]
+    aliases: [glueck, pirate]
+permissions:
+  piratetoken.admin:
+    description: Erlaubt /luck reload und /luck reset
+    default: op
